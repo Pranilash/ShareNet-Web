@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Input, Select, Button } from '../ui';
 import { Upload, X, Zap, Shield, Clock, MapPin } from 'lucide-react';
 
@@ -27,11 +27,11 @@ const conditions = [
 ];
 
 const availabilityOptions = [
-    { value: 'weekdays', label: 'Weekdays (9am-6pm)' },
-    { value: 'weekends', label: 'Weekends only' },
-    { value: 'evenings', label: 'Evenings (6pm-9pm)' },
-    { value: 'flexible', label: 'Flexible' },
-    { value: 'custom', label: 'Custom (specify below)' },
+    { value: 'WEEKDAYS', label: 'Weekdays (9am-6pm)' },
+    { value: 'WEEKENDS', label: 'Weekends only' },
+    { value: 'EVENINGS', label: 'Evenings (6pm-9pm)' },
+    { value: 'ANYTIME', label: 'Flexible' },
+    { value: 'BY_APPOINTMENT', label: 'By appointment' },
 ];
 
 export default function ItemForm({ initialData, onSubmit, isLoading }) {
@@ -40,54 +40,59 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
         description: initialData?.description || '',
         category: initialData?.category || '',
         mode: initialData?.mode || '',
-        price: initialData?.price || '',
+        price: initialData?.price ?? '',
         condition: initialData?.condition || '',
         instantClaim: initialData?.instantClaim || false,
         maxClaimers: initialData?.maxClaimers || 1,
-        minRentalDays: initialData?.minRentalDays || '',
-        maxRentalDays: initialData?.maxRentalDays || '',
-        depositRequired: initialData?.depositRequired || false,
-        depositAmount: initialData?.depositAmount || '',
+        minRentalDays: initialData?.rentalTerms?.minDays ?? '',
+        maxRentalDays: initialData?.rentalTerms?.maxDays ?? '',
+        depositRequired: initialData?.rentalTerms?.depositRequired ?? false,
+        depositAmount: initialData?.rentalTerms?.depositAmount ?? '',
         pickupLocation: initialData?.pickupLocation || '',
         availabilitySchedule: initialData?.availabilitySchedule || '',
     });
+    const [retained, setRetained] = useState(initialData?.photos ?? []);
     const [photos, setPhotos] = useState([]);
-    const [previews, setPreviews] = useState(initialData?.photos || []);
-
+    const [urls, setUrls] = useState([]);
+    const [photoError, setPhotoError] = useState('');
+    useEffect(() => {
+        const next = photos.map(file => URL.createObjectURL(file));
+        setUrls(next);
+        return () => next.forEach(url => URL.revokeObjectURL(url));
+    }, [photos]);
+    const previews = [...retained, ...urls];
     const handleChange = (e) => {
         const { name, value, type, checked } = e.target;
-        setFormData(prev => ({ 
-            ...prev, 
-            [name]: type === 'checkbox' ? checked : value 
+        setFormData(prev => ({
+            ...prev,
+            [name]: type === 'checkbox' ? checked : value
         }));
     };
 
-    const handleFileChange = (e) => {
+    const handleFileChange = e => {
         const files = Array.from(e.target.files);
+        e.target.value = '';
+        if (files.length + photos.length + retained.length > 5) {
+            setPhotoError('You can add up to five photos in total.');
+            return;
+        }
+        setPhotoError('');
         setPhotos(prev => [...prev, ...files]);
-        
-        files.forEach(file => {
-            const reader = new FileReader();
-            reader.onload = (e) => {
-                setPreviews(prev => [...prev, e.target.result]);
-            };
-            reader.readAsDataURL(file);
-        });
     };
-
-    const removePhoto = (index) => {
-        setPhotos(prev => prev.filter((_, i) => i !== index));
-        setPreviews(prev => prev.filter((_, i) => i !== index));
+    const removePhoto = index => {
+        setPhotoError('');
+        if (index < retained.length) setRetained(prev => prev.filter((_, i) => i !== index));
+        else setPhotos(prev => prev.filter((_, i) => i !== index - retained.length));
     };
-
     const handleSubmit = (e) => {
         e.preventDefault();
         const data = new FormData();
         Object.entries(formData).forEach(([key, value]) => {
-            if (value !== '' && value !== null && value !== undefined) {
+            if (value != null) {
                 data.append(key, value);
             }
         });
+        if (initialData) data.set('retainedPhotos', JSON.stringify(retained));
         photos.forEach(photo => {
             data.append('photos', photo);
         });
@@ -174,7 +179,7 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
                         <Zap size={16} />
                         Free Item Options
                     </h4>
-                    
+
                     <label className="flex items-center gap-3 cursor-pointer">
                         <input
                             type="checkbox"
@@ -211,7 +216,7 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
                         <Clock size={16} />
                         Rental Options
                     </h4>
-                    
+
                     <div className="grid grid-cols-2 gap-4">
                         <Input
                             label="Minimum Days"
@@ -271,7 +276,7 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
                     <MapPin size={16} />
                     Pickup Details
                 </h4>
-                
+
                 <Input
                     label="Pickup Location"
                     name="pickupLocation"
@@ -295,6 +300,7 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
                     Photos (up to 5)
                 </label>
                 <div className="flex flex-wrap gap-4">
+                    {photoError && <p role="alert" className="w-full text-sm text-red-700">{photoError}</p>}
                     {previews.map((preview, index) => (
                         <div key={index} className="relative w-24 h-24">
                             <img
@@ -304,6 +310,7 @@ export default function ItemForm({ initialData, onSubmit, isLoading }) {
                             />
                             <button
                                 type="button"
+                                aria-label={'Remove photo ' + (index + 1)}
                                 onClick={() => removePhoto(index)}
                                 className="absolute -top-2 -right-2 w-6 h-6 bg-red-500 text-white rounded-full flex items-center justify-center"
                             >

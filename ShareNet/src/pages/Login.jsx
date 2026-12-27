@@ -13,7 +13,7 @@ export default function Login() {
     const navigate = useNavigate();
     const location = useLocation();
 
-    const from = location.state?.from?.pathname || '/items';
+    const from = location.state?.from || '/items';
 
     const handleChange = (e) => {
         setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -68,6 +68,7 @@ export default function Login() {
                         />
                         <button
                             type="button"
+                            aria-label={showPassword ? 'Hide password' : 'Show password'}
                             onClick={() => setShowPassword(!showPassword)}
                             className="absolute right-3 top-[34px] text-gray-400 hover:text-gray-600"
                         >

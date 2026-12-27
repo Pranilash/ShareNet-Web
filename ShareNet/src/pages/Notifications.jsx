@@ -1,8 +1,9 @@
+import toast from 'react-hot-toast';
 import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { Card, Button, Loader } from '../components/ui';
-import { 
+import {
     Bell, Check, MessageSquare, Package, AlertTriangle, Clock,
     Search, Gift, Heart, MapPin, XCircle, CheckCircle
 } from 'lucide-react';
@@ -73,34 +74,35 @@ export default function Notifications() {
     const { notifications, isLoading, fetchNotifications, markAsRead, markAllAsRead } = useNotificationStore();
 
     useEffect(() => {
-        fetchNotifications();
+        fetchNotifications().catch(() => toast.error('Could not load notifications'));
     }, []);
 
     const handleClick = async (notification) => {
         if (!notification.isRead) {
-            await markAsRead(notification._id);
+            markAsRead(notification._id).catch(() => toast.error('Could not mark this alert as read'));
         }
-        
+
         // Determine redirect based on notification type
         const type = notification.type;
-        
+
         // Transaction-related notifications
         if (notification.relatedTransaction) {
             navigate(`/transactions/${notification.relatedTransaction}`);
             return;
         }
-        
+
         // Request-related notifications
         if (notification.relatedRequest) {
-            navigate('/requests');
+            const sent = ['REQUEST_REJECTED', 'COUNTER_OFFER_RECEIVED', 'CLAIM_STATUS_UPDATED'].includes(type);
+            navigate(sent ? '/requests?tab=sent' : '/requests?tab=received');
             return;
         }
-        
+
         // Lost & Found notifications
         if (type?.startsWith('LOST_FOUND_')) {
             if (notification.relatedClaim) {
                 // For claim-related notifications, go to chat or claims page
-                if (type === 'LOST_FOUND_VERIFIED' || type === 'LOST_FOUND_MESSAGE' || 
+                if (type === 'LOST_FOUND_VERIFIED' || type === 'LOST_FOUND_MESSAGE' ||
                     type === 'LOST_FOUND_MEETUP' || type === 'LOST_FOUND_MEETUP_ACCEPTED') {
                     navigate(`/lost-found/chat/${notification.relatedClaim}`);
                 } else {
@@ -113,7 +115,7 @@ export default function Notifications() {
             }
             return;
         }
-        
+
         // Wanted Items notifications
         if (type?.startsWith('WANTED_')) {
             if (notification.relatedOffer) {
@@ -133,7 +135,7 @@ export default function Notifications() {
     };
 
     const handleMarkAllRead = async () => {
-        await markAllAsRead();
+        await markAllAsRead().catch(() => toast.error('Could not mark all alerts as read'));
     };
 
     const unreadCount = notifications.filter(n => !n.isRead).length;
@@ -167,7 +169,7 @@ export default function Notifications() {
                         const colorClass = typeColors[notification.type] || 'bg-gray-100 text-gray-600';
 
                         return (
-                            <Card 
+                            <Card
                                 key={notification._id}
                                 hover
                                 onClick={() => handleClick(notification)}

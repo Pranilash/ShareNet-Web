@@ -34,7 +34,7 @@ const registerUser = asyncHandler(async (req, res) => {
     const { fullName, email, username, password, phone, campus, hostelBlock, roomNumber } = req.body
 
     if (
-        [fullName, email, username, password].some((field) => field?.trim() === "")
+        [fullName, email, username, password].some((field) => typeof field !== 'string' || !field.trim())
     ) {
         throw new ApiError(400, "ALL FIELDS ARE REQUIRED")
     }
@@ -86,7 +86,7 @@ const registerUser = asyncHandler(async (req, res) => {
         avatar: avatarUrl
     })
 
-    const createdUser = await User.findOne(user._id).select(
+    const createdUser = await User.findById(user._id).select(
         "-password -refreshToken"
     )
 
@@ -250,6 +250,9 @@ const getCurrentUser = asyncHandler(async (req, res) => {
 const UpdateAccountDetails = asyncHandler(async (req, res) => {
     const { fullName, email, phone, campus, hostelBlock, roomNumber } = req.body;
 
+    if (typeof email !== 'string' || email.trim().toLowerCase() !== req.user.email) {
+        throw new ApiError(400, 'Keep your verified campus email');
+    }
     if (!fullName || !email) {
         throw new ApiError(400, "Validation Error", [
             { field: "fullName", message: "Full name is required" },
@@ -259,15 +262,15 @@ const UpdateAccountDetails = asyncHandler(async (req, res) => {
 
     const updatedUser = await User.findByIdAndUpdate(
         req.user._id,
-        { 
-            $set: { 
-                fullName, 
+        {
+            $set: {
+                fullName,
                 email,
                 phone,
                 campus,
                 hostelBlock,
                 roomNumber
-            } 
+            }
         },
         { new: true, runValidators: true }
     ).select("-password -refreshToken");

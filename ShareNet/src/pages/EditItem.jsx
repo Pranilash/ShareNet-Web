@@ -11,9 +11,16 @@ export default function EditItem() {
     const { currentItem, isLoading: isFetching, fetchItem, updateItem } = useItemStore();
     const [isLoading, setIsLoading] = useState(false);
 
+    const [loadError, setLoadError] = useState(null);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
-        fetchItem(id);
-    }, [id]);
+        let active = true;
+        setLoadError(null);
+        fetchItem(id).catch(error => {
+            if (active) setLoadError(error.response?.data?.message || 'Could not load this item.');
+        });
+        return () => { active = false; };
+    }, [id, fetchItem, attempt]);
 
     const handleSubmit = async (formData) => {
         setIsLoading(true);
@@ -28,7 +35,15 @@ export default function EditItem() {
         }
     };
 
-    if (isFetching || !currentItem) {
+    if (loadError) {
+        return (
+            <div className="py-12 text-center space-y-4" role="alert">
+                <p>{loadError}</p>
+                <button className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>Try again</button>
+            </div>
+        );
+    }
+    if (isFetching || currentItem?._id !== id) {
         return (
             <div className="flex justify-center py-12">
                 <Loader size="lg" />
@@ -41,10 +56,10 @@ export default function EditItem() {
             <h1 className="text-2xl font-bold text-gray-900 mb-6">Edit Item</h1>
             <Card>
                 <Card.Body>
-                    <ItemForm 
+                    <ItemForm
                         initialData={currentItem}
-                        onSubmit={handleSubmit} 
-                        isLoading={isLoading} 
+                        onSubmit={handleSubmit}
+                        isLoading={isLoading}
                     />
                 </Card.Body>
             </Card>

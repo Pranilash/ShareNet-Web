@@ -81,7 +81,7 @@ const itemSchema = new Schema(
         pickupLocation: String,
         availabilitySchedule: {
             type: String,
-            enum: ['ANYTIME', 'WEEKDAYS', 'WEEKENDS', 'BY_APPOINTMENT'],
+            enum: ['ANYTIME', 'WEEKDAYS', 'WEEKENDS', 'EVENINGS', 'BY_APPOINTMENT'],
             default: 'ANYTIME'
         },
         collegeDomain: {
@@ -93,8 +93,15 @@ const itemSchema = new Schema(
         }
     },
     {
-        timestamps: true
+        timestamps: true, optimisticConcurrency: true
     }
 )
 
+itemSchema.set('toJSON', {
+    transform(_doc, data) {
+        data.claimedCount = (data.claimedBy || []).filter(c => c.status !== 'CANCELLED').length;
+        delete data.claimedBy;
+        return data;
+    }
+});
 export const Item = mongoose.model("Item", itemSchema)

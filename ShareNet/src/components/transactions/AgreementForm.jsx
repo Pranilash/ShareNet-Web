@@ -1,40 +1,30 @@
 import { useState } from 'react';
 import { Input, Button } from '../ui';
 
-export default function AgreementForm({ item, onSubmit, isLoading }) {
+export default function AgreementForm({ item, transaction, onSubmit, isLoading }) {
     const isGive = item?.mode === 'GIVE';
     const isRent = item?.mode === 'RENT';
 
+    const today = new Date().toISOString().slice(0, 10);
+    const requested = transaction?.request?.rentalStartDate;
     const [formData, setFormData] = useState({
-        agreedPrice: isGive ? 0 : (item?.price ?? ''),
-        agreedDuration: '',
-        startDate: new Date().toISOString().split('T')[0],
-        endDate: '',
+        agreedPrice: isGive ? 0 : (transaction?.agreedPrice ?? item?.price ?? ''),
+        agreedDuration: transaction?.agreedDuration ?? '',
+        startDate: requested && requested >= today ? requested : today,
         terms: ''
     });
-
-    const handleChange = (e) => {
-        const { name, value } = e.target;
-        setFormData(prev => {
-            const updated = { ...prev, [name]: value };
-            if (name === 'startDate' && updated.agreedDuration) {
-                const start = new Date(value);
-                start.setDate(start.getDate() + parseInt(updated.agreedDuration));
-                updated.endDate = start.toISOString().split('T')[0];
-            }
-            if (name === 'agreedDuration' && updated.startDate) {
-                const start = new Date(updated.startDate);
-                start.setDate(start.getDate() + parseInt(value));
-                updated.endDate = start.toISOString().split('T')[0];
-            }
-            return updated;
-        });
+    const handleChange = ({ target: { name, value } }) => {
+        setFormData(prev => ({ ...prev, [name]: value }));
     };
-
+    const days = Number(formData.agreedDuration);
+    const end = new Date(Date.parse(formData.startDate) + days * 86400000);
+    const endDate = Number.isSafeInteger(days) && days > 0 && Number.isFinite(end.getTime()) && end.getUTCFullYear() <= 9999
+        ? end.toISOString().slice(0, 10) : '';
     const handleSubmit = (e) => {
         e.preventDefault();
         onSubmit({
             ...formData,
+            endDate,
             agreedPrice: isGive ? 0 : formData.agreedPrice
         });
     };
@@ -66,7 +56,8 @@ export default function AgreementForm({ item, onSubmit, isLoading }) {
                         label="Duration (days)"
                         name="agreedDuration"
                         type="number"
-                        min="1"
+                        min={item?.rentalTerms?.minDays ?? 1}
+                        max={item?.rentalTerms?.maxDays}
                         value={formData.agreedDuration}
                         onChange={handleChange}
                         required
@@ -85,7 +76,7 @@ export default function AgreementForm({ item, onSubmit, isLoading }) {
                         name="endDate"
                         type="date"
                         min={formData.startDate || minDate}
-                        value={formData.endDate}
+                        value={endDate}
                         onChange={handleChange}
                         required
                         disabled

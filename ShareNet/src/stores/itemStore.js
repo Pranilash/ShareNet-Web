@@ -17,25 +17,28 @@ const useItemStore = create((set, get) => ({
 
     setFilters: (filters) => set({ filters: { ...get().filters, ...filters } }),
 
-    fetchItems: async () => {
-        set({ isLoading: true });
+    browsePage: 1,
+    browsePages: 0,
+    browseError: '',
+    fetchItems: async (page = 1) => {
+        const browseTicket = Symbol();
+        set({ browseTicket, isLoading: true, browseError: '', browsePage: page });
         try {
-            const { filters } = get();
-            const params = new URLSearchParams();
-            if (filters.category) params.append('category', filters.category);
-            if (filters.mode) params.append('mode', filters.mode);
-            if (filters.priceMin) params.append('priceMin', filters.priceMin);
-            if (filters.priceMax) params.append('priceMax', filters.priceMax);
-            if (filters.search) params.append('search', filters.search);
-            
-            const response = await api.get(`/items?${params.toString()}`);
-            const data = response.data.data;
-            set({ items: data.items || data || [], isLoading: false });
+            const params = { page };
+            for (const [key, value] of Object.entries(get().filters)) {
+                if (value !== '' && value != null) params[key] = value;
+            }
+            const response = await api.get('/items', { params });
+            const result = response.data.data;
+            if (get().browseTicket === browseTicket) {
+                set({ items: result.items, browsePages: result.pagination.pages, isLoading: false });
+            }
         } catch (error) {
-            set({ items: [], isLoading: false });
+            if (get().browseTicket === browseTicket) {
+                set({ browseError: error.response?.data?.message || 'Could not load listings', items: [], browsePages: 0, isLoading: false });
+            }
         }
     },
-
     fetchMyItems: async () => {
         set({ isLoading: true });
         try {
@@ -48,14 +51,14 @@ const useItemStore = create((set, get) => ({
     },
 
     fetchItem: async (id) => {
-        set({ isLoading: true });
+        const ticket = Symbol();
+        set({ ticket, isLoading: true, currentItem: null });
         try {
-            const response = await api.get(`/items/${id}`);
-            set({ currentItem: response.data.data, isLoading: false });
-            return response.data.data;
-        } catch (error) {
-            set({ isLoading: false });
-            throw error;
+            const result = await api.get('/items/' + id);
+            if (get().ticket === ticket) set({ currentItem: result.data.data });
+            return result.data.data;
+        } finally {
+            if (get().ticket === ticket) set({ isLoading: false });
         }
     },
 
@@ -68,7 +71,7 @@ const useItemStore = create((set, get) => ({
     },
 
     updateItem: async (id, data) => {
-        const response = await api.patch(`/items/${id}`, data);
+        const response = await api.patch(`/items/${id}`, data, { headers: { 'Content-Type': 'multipart/form-data' } });
         const updated = response.data.data;
         set({
             myItems: get().myItems.map(item => item._id === id ? updated : item),

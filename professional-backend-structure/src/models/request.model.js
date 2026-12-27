@@ -41,6 +41,7 @@ const requestSchema = new Schema(
         },
         proposedPrice: Number,
         proposedDuration: Schema.Types.Mixed,
+        rentalStartDate: String,
         counterOffer: {
             price: Number,
             duration: Schema.Types.Mixed,
@@ -75,7 +76,7 @@ const requestSchema = new Schema(
         }
     },
     {
-        timestamps: true
+        timestamps: true, optimisticConcurrency: true
     }
 )
 

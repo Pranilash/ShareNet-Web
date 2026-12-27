@@ -4,7 +4,7 @@ import { Gift, Users, Check } from 'lucide-react';
 
 export default function InstantClaimButton({ item, onClaim, isLoading, userClaim }) {
     const [showConfirm, setShowConfirm] = useState(false);
-    
+
     const claimedCount = item.claimedCount || 0;
     const maxClaimers = item.maxClaimers || 1;
     const availableSlots = maxClaimers - claimedCount;
@@ -21,13 +21,13 @@ export default function InstantClaimButton({ item, onClaim, isLoading, userClaim
                 <div className="flex items-center gap-2 p-4 bg-green-50 border border-green-200 rounded-lg">
                     <Check className="text-green-600" size={20} />
                     <div>
-                        <p className="font-medium text-green-800">You've claimed this item!</p>
+                        <p className="font-medium text-green-800">{userClaim.status === 'COMPLETED' ? 'Pickup complete' : 'You have claimed this item'}</p>
                         <p className="text-sm text-green-600">
                             Queue position: #{userClaim.queuePosition || 1}
                         </p>
                     </div>
                 </div>
-                {userClaim.status === 'PENDING' && (
+                {userClaim.status === 'PENDING_PICKUP' && (
                     <p className="text-sm text-gray-500">
                         Waiting for owner confirmation...
                     </p>
@@ -49,8 +49,8 @@ export default function InstantClaimButton({ item, onClaim, isLoading, userClaim
     return (
         <>
             <div className="space-y-3">
-                <Button 
-                    size="lg" 
+                <Button
+                    size="lg"
                     className="w-full"
                     onClick={() => setShowConfirm(true)}
                     disabled={isLoading}
@@ -71,7 +71,7 @@ export default function InstantClaimButton({ item, onClaim, isLoading, userClaim
             >
                 <div className="space-y-4">
                     <p className="text-gray-600">
-                        You're about to claim "{item.title}" for free. 
+                        You're about to claim "{item.title}" for free.
                         {claimedCount > 0 && ` You'll be #${claimedCount + 1} in the queue.`}
                     </p>
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-3">
@@ -80,15 +80,15 @@ export default function InstantClaimButton({ item, onClaim, isLoading, userClaim
                         </p>
                     </div>
                     <div className="flex gap-3">
-                        <Button 
-                            onClick={handleConfirmClaim} 
+                        <Button
+                            onClick={handleConfirmClaim}
                             loading={isLoading}
                             className="flex-1"
                         >
                             Confirm Claim
                         </Button>
-                        <Button 
-                            variant="secondary" 
+                        <Button
+                            variant="secondary"
                             onClick={() => setShowConfirm(false)}
                         >
                             Cancel

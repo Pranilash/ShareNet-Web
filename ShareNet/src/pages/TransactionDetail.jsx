@@ -27,9 +27,16 @@ export default function TransactionDetail() {
     const [disputeReason, setDisputeReason] = useState('');
     const [actionLoading, setActionLoading] = useState(false);
 
+    const [loadError, setLoadError] = useState(null);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
-        fetchTransaction(id);
-    }, [id]);
+        let active = true;
+        setLoadError(null);
+        fetchTransaction(id).catch(error => {
+            if (active) setLoadError(error.response?.data?.message || 'Could not load this transaction.');
+        });
+        return () => { active = false; };
+    }, [id, fetchTransaction, attempt]);
 
     const isOwner = user?._id === currentTransaction?.owner?._id;
     const otherParty = isOwner ? currentTransaction?.requester : currentTransaction?.owner;
@@ -52,8 +59,8 @@ export default function TransactionDetail() {
     const handleConfirmAgreement = async () => {
         setActionLoading(true);
         try {
-            await confirmAgreement(id);
-            toast.success('Agreement confirmed! Transaction is now active.');
+            const result = await confirmAgreement(id);
+            toast.success(result.data.status === 'COMPLETED' ? 'Transaction completed!' : 'Rental is active.');
         } catch (error) {
             toast.error(error.response?.data?.message || 'Failed to confirm agreement');
         } finally {
@@ -102,7 +109,15 @@ export default function TransactionDetail() {
         }
     };
 
-    if (isLoading || !currentTransaction) {
+    if (loadError) {
+        return (
+            <div className="py-12 text-center space-y-4" role="alert">
+                <p>{loadError}</p>
+                <button className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>Try again</button>
+            </div>
+        );
+    }
+    if (isLoading || currentTransaction?._id !== id) {
         return (
             <div className="flex justify-center py-12">
                 <Loader size="lg" />
@@ -207,8 +222,8 @@ export default function TransactionDetail() {
                             <Card>
                                 <Card.Body className="space-y-2">
                                     {showMarkReturned && (
-                                        <Button 
-                                            onClick={handleMarkReturned} 
+                                        <Button
+                                            onClick={handleMarkReturned}
                                             loading={actionLoading}
                                             className="w-full"
                                         >
@@ -216,8 +231,8 @@ export default function TransactionDetail() {
                                         </Button>
                                     )}
                                     {showConfirmReturn && (
-                                        <Button 
-                                            onClick={handleConfirmReturn} 
+                                        <Button
+                                            onClick={handleConfirmReturn}
                                             loading={actionLoading}
                                             variant="success"
                                             className="w-full"
@@ -226,7 +241,7 @@ export default function TransactionDetail() {
                                         </Button>
                                     )}
                                     {showDispute && (
-                                        <Button 
+                                        <Button
                                             variant="danger"
                                             onClick={() => setShowDisputeModal(true)}
                                             className="w-full"
@@ -250,7 +265,7 @@ export default function TransactionDetail() {
                             <ChatBox transactionId={id} />
                         ) : (
                             <Card.Body className="text-center py-8 text-gray-500">
-                                Chat is available after the request is accepted
+                                {currentTransaction.status === 'COMPLETED' ? 'Chat closed when this transaction ended.' : 'Chat is available after acceptance.'}
                             </Card.Body>
                         )}
                     </Card>
@@ -265,6 +280,7 @@ export default function TransactionDetail() {
             >
                 <AgreementForm
                     item={currentTransaction.item}
+                    transaction={currentTransaction}
                     onSubmit={handleProposeAgreement}
                     isLoading={actionLoading}
                 />
@@ -288,7 +304,7 @@ export default function TransactionDetail() {
                         placeholder="Describe the issue..."
                     />
                     <div className="flex gap-4">
-                        <Button 
+                        <Button
                             variant="danger"
                             onClick={handleDispute}
                             loading={actionLoading}
@@ -296,7 +312,7 @@ export default function TransactionDetail() {
                         >
                             Submit Dispute
                         </Button>
-                        <Button 
+                        <Button
                             variant="secondary"
                             onClick={() => setShowDisputeModal(false)}
                         >

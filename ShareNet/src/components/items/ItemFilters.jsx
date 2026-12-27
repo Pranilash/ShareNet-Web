@@ -18,7 +18,9 @@ const modes = [
 
 export default function ItemFilters({ filters, onChange, onReset }) {
     const handleChange = (key, value) => {
-        onChange({ [key]: value });
+        onChange(key === 'mode' && value === 'GIVE'
+            ? { mode: value, priceMin: '', priceMax: '' }
+            : { [key]: value });
     };
 
     const showPrice = filters.mode !== 'GIVE';

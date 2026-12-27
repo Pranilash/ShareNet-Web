@@ -25,7 +25,7 @@ process.env.REFRESH_TOKEN_EXPIRY = process.env.REFRESH_TOKEN_EXPIRY || '10d';
 
 const PORT = process.env.TEST_PORT || 8008;
 const BASE_URL = `http://127.0.0.1:${PORT}/api/v1`;
-const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://localhost:27017/sharenet';
+const MONGODB_URI = process.env.TEST_MONGODB_URI || 'mongodb://127.0.0.1:27017/sharenet_ci_test';
 
 const results = [];
 
@@ -73,7 +73,7 @@ async function request(path, options = {}) {
 }
 
 async function runTestSuite() {
-  console.log('Connecting to MongoDB for test suite at:', MONGODB_URI);
+  console.log('Connecting to the test database');
   await mongoose.connect(MONGODB_URI);
   console.log('MongoDB connected successfully.');
 
@@ -84,7 +84,7 @@ async function runTestSuite() {
 
   try {
     // Setup test users
-    await User.deleteMany({ email: /@testcollege\.edu$/ });
+
     const userA = await User.create({
       fullName: 'Alice Test',
       username: 'alicetest_' + Date.now(),
@@ -169,6 +169,10 @@ async function runTestSuite() {
       }
     });
     const rentItem = res.data?.data;
+    const freshItem = () => Item.create({
+      owner: userA._id, title: 'Rental fixture', description: 'Separate listing for each booking',
+      category: 'Books', mode: 'RENT', price: 5, condition: 'GOOD', collegeDomain: userA.collegeDomain
+    });
     recordResult('Items', 'POST', '/items (Create RENT Item)', 201, res.status, 'Create rental item');
 
     res = await request('/items', {
@@ -217,6 +221,7 @@ async function runTestSuite() {
       }
     });
     const rentalReq = res.data?.data;
+    recordResult('Requests', 'POST', 'Duration', 7, rentalReq?.proposedDuration, 'Retain rental days');
     recordResult('Requests', 'POST', '/requests', 201, res.status, 'Submit rental request');
 
     res = await request('/requests/my-requests', { token: tokenB });
@@ -242,13 +247,13 @@ async function runTestSuite() {
         token: tokenB,
         body: { accept: true }
       });
-      recordResult('Requests', 'POST', '/requests/:requestId/counter-offer/respond (Frontend Call)', 
+      recordResult('Requests', 'POST', '/requests/:requestId/counter-offer/respond (Frontend Call)',
         200, feRes.status, 'Counter offer accepted via frontend POST alias');
 
       const reqForPatch = await Request.create({
         requester: userB._id,
         owner: userA._id,
-        item: rentItem._id,
+        item: (await freshItem())._id,
         description: 'Request to test PATCH respond',
         status: 'COUNTER_OFFERED',
         counterOffer: { price: 5, duration: 5, status: 'PENDING' }
@@ -258,7 +263,7 @@ async function runTestSuite() {
         token: tokenB,
         body: { accept: true }
       });
-      recordResult('Requests', 'PATCH', '/requests/:requestId/counter-offer/respond (Backend Route)', 
+      recordResult('Requests', 'PATCH', '/requests/:requestId/counter-offer/respond (Backend Route)',
         200, res.status, 'Counter offer accepted via PATCH');
 
       const fePickup = await request(`/requests/${rentalReq._id}/pickup`, {
@@ -291,14 +296,12 @@ async function runTestSuite() {
       recordResult('Requests', 'PATCH', '/requests/:requestId/confirm-pickup-details (Backend Route)',
         200, res.status, 'Confirm pickup via /confirm-pickup-details');
 
-      const itemDoc = await Item.findById(giveItem._id);
-      itemDoc.claimedBy.push({
-        user: userB._id,
-        claimedAt: new Date(),
-        status: 'PENDING_PICKUP'
-      });
-      await itemDoc.save();
-      const testClaimId = itemDoc.claimedBy[0]._id;
+      const claim = await request('/requests/instant-claim/' + giveItem._id, { method: 'POST', token: tokenB });
+      recordResult('Requests', 'POST', 'Giveaway claim', 200, claim.status, 'Claim a real listing');
+      const claims = await request('/requests/claim-queue/' + giveItem._id, { token: tokenA });
+      const queue = claims.data.data.queue;
+      recordResult('Requests', 'GET', 'Owner queue', 1, queue.length, 'One pending pickup');
+      const testClaimId = queue[0]._id;
 
       const feClaimStatus = await request(`/requests/claims/${testClaimId}/status`, {
         method: 'PATCH',
@@ -313,7 +316,7 @@ async function runTestSuite() {
     const reqTx = await Request.create({
       requester: userB._id,
       owner: userA._id,
-      item: rentItem?._id,
+      item: (await freshItem())._id,
       description: 'Transaction test rental request',
       proposedPrice: 5,
       status: 'PENDING'
@@ -324,6 +327,12 @@ async function runTestSuite() {
       token: tokenA
     });
     const testTx = acceptRes.data?.data?.transaction;
+    const other = await Request.create({
+      requester: userB._id, owner: userA._id, item: reqTx.item, description: 'Competing booking'
+    });
+    const conflict = await request('/requests/' + other._id + '/accept', { method: 'POST', token: tokenA });
+    recordResult('Requests', 'POST', 'Second acceptance', 409, conflict.status, 'Listing already reserved');
+    recordResult('Transactions', 'DB', 'Booking count', 1, await Transaction.countDocuments({ item: reqTx.item }), 'Single reservation');
     recordResult('Requests', 'POST', '/requests/:requestId/accept', 200, acceptRes.status, 'Owner accepts request and initiates transaction');
 
     res = await request('/transactions', { token: tokenB });
@@ -381,7 +390,7 @@ async function runTestSuite() {
         requester: userB._id,
         status: 'ACTIVE'
       });
-      
+
       const scoreBeforeA = (await User.findById(userA._id)).trustScore;
       const scoreBeforeB = (await User.findById(userB._id)).trustScore;
 
@@ -397,7 +406,7 @@ async function runTestSuite() {
       const disputeFixed = scoreAfterA === (scoreBeforeA - 10) && scoreAfterB === scoreBeforeB;
       recordResult('Transactions', 'POST', '/transactions/:transactionId/dispute',
         200, res.status,
-        disputeFixed 
+        disputeFixed
           ? `Dispute penalty correctly applied to reported user A (${scoreBeforeA} -> ${scoreAfterA}), reporter B untouched (${scoreAfterB})`
           : `INVERTED TRUST PENALTY: User A: ${scoreBeforeA}->${scoreAfterA}, User B: ${scoreBeforeB}->${scoreAfterB}`,
         null, !disputeFixed);
@@ -572,7 +581,8 @@ async function runTestSuite() {
     recordResult('OfferChats', 'GET', '/offer-chats', 200, res.status, 'Fetch active offer chats');
 
   } catch (error) {
-    console.error('Test execution error:', error);
+    recordResult('Runner', 'TEST', 'Uncaught exception', 0, 1, error.message);
+    console.error(error);
   } finally {
     await server.close();
     await mongoose.disconnect();

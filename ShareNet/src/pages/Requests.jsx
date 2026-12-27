@@ -8,16 +8,13 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 
 export default function Requests() {
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { myRequests, receivedRequests, isLoading, fetchMyRequests, fetchReceivedRequests, acceptRequest, rejectRequest, cancelRequest } = useRequestStore();
-    const [tab, setTab] = useState(searchParams.get('tab') || 'received');
+    const tab = searchParams.get('tab') === 'sent' ? 'sent' : 'received';
+    const setTab = tab => setSearchParams({ tab });
     const [actionLoading, setActionLoading] = useState(null);
-    const [showCreateModal, setShowCreateModal] = useState(false);
-    const [newRequest, setNewRequest] = useState({ description: '' });
-
     useEffect(() => {
-        fetchMyRequests();
-        fetchReceivedRequests();
+        Promise.all([fetchMyRequests(), fetchReceivedRequests()]).catch(() => toast.error('Could not load requests'));
     }, []);
 
     const handleAccept = async (id) => {
@@ -66,7 +63,7 @@ export default function Requests() {
     };
 
     const statusColors = {
-        PENDING: 'warning',
+        PENDING: 'warning', COMPLETED: 'success', COUNTER_OFFERED: 'primary',
         ACCEPTED: 'success',
         REJECTED: 'danger',
         CANCELLED: 'gray'
@@ -101,8 +98,8 @@ export default function Requests() {
                 <Card>
                     <Card.Body className="text-center py-12">
                         <p className="text-gray-500">
-                            {tab === 'received' 
-                                ? "You haven't received any requests yet" 
+                            {tab === 'received'
+                                ? "You haven't received any requests yet"
                                 : "You haven't sent any requests yet"}
                         </p>
                     </Card.Body>
@@ -110,8 +107,8 @@ export default function Requests() {
             ) : (
                 <div className="space-y-4">
                     {requests.map(request => (
-                        <Card 
-                            key={request._id} 
+                        <Card
+                            key={request._id}
                             hover
                             onClick={() => goToItem(request)}
                             className="cursor-pointer"
@@ -143,7 +140,7 @@ export default function Requests() {
                                         </Badge>
                                         {request.item?.mode && (
                                             <Badge variant={
-                                                request.item.mode === 'RENT' ? 'primary' : 
+                                                request.item.mode === 'RENT' ? 'primary' :
                                                 request.item.mode === 'SELL' ? 'success' : 'warning'
                                             }>
                                                 {request.item.mode === 'GIVE' ? 'Free' : request.item.mode}
@@ -154,15 +151,21 @@ export default function Requests() {
                                     {request.proposedPrice > 0 && (
                                         <p className="text-sm font-medium text-blue-600 mt-1">
                                             Offered: ${request.proposedPrice}
-                                            {request.item?.mode === 'RENT' && request.rentalDays && ` for ${request.rentalDays} days`}
+                                            {request.item?.mode === 'RENT' && '/day'}
                                         </p>
                                     )}
-                                    
+
+                                    {request.item?.mode === 'RENT' && (
+                                        <p className="text-sm text-gray-600">
+                                            {request.proposedDuration && String(request.proposedDuration.days ?? request.proposedDuration) + ' days'}
+                                            {request.rentalStartDate && ' from ' + request.rentalStartDate}
+                                        </p>
+                                    )}
                                     <div className="flex items-center gap-2 mt-2">
-                                        <Avatar 
-                                            src={request.requester?.avatar} 
-                                            name={request.requester?.fullName} 
-                                            size="sm" 
+                                        <Avatar
+                                            src={request.requester?.avatar}
+                                            name={request.requester?.fullName}
+                                            size="sm"
                                         />
                                         <span className="text-sm text-gray-500">
                                             {tab === 'received' ? request.requester?.fullName : 'You'} • {format(new Date(request.createdAt), 'MMM d')}
