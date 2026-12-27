@@ -60,7 +60,7 @@ const useRequestStore = create((set, get) => ({
     acceptRequest: async (id) => {
         const response = await api.post(`/requests/${id}/accept`);
         set({
-            receivedRequests: get().receivedRequests.map(req => 
+            receivedRequests: get().receivedRequests.map(req =>
                 req._id === id ? { ...req, status: 'ACCEPTED' } : req
             )
         });
@@ -70,7 +70,7 @@ const useRequestStore = create((set, get) => ({
     rejectRequest: async (id) => {
         const response = await api.post(`/requests/${id}/reject`);
         set({
-            receivedRequests: get().receivedRequests.map(req => 
+            receivedRequests: get().receivedRequests.map(req =>
                 req._id === id ? { ...req, status: 'REJECTED' } : req
             )
         });
@@ -80,7 +80,7 @@ const useRequestStore = create((set, get) => ({
     cancelRequest: async (id) => {
         const response = await api.post(`/requests/${id}/cancel`);
         set({
-            myRequests: get().myRequests.map(req => 
+            myRequests: get().myRequests.map(req =>
                 req._id === id ? { ...req, status: 'CANCELLED' } : req
             )
         });
@@ -97,8 +97,9 @@ const useRequestStore = create((set, get) => ({
     getClaimQueue: async (itemId) => {
         const response = await api.get(`/requests/claim-queue/${itemId}`);
         const data = response.data.data;
-        set({ claimQueue: data.claims || data });
-        return data.claims || data;
+        const claims = data.queue.map(claim => ({ ...claim, requester: claim.user }));
+        set({ claimQueue: claims });
+        return claims;
     },
 
     // Update claim status (for owner)
@@ -129,8 +130,8 @@ const useRequestStore = create((set, get) => ({
         const status = accept ? 'ACCEPTED' : 'REJECTED';
         set({
             myRequests: get().myRequests.map(req =>
-                req._id === requestId ? { 
-                    ...req, 
+                req._id === requestId ? {
+                    ...req,
                     counterOffer: { ...req.counterOffer, status },
                     status: accept ? 'ACCEPTED' : req.status
                 } : req
@@ -142,9 +143,9 @@ const useRequestStore = create((set, get) => ({
     // Propose pickup details
     proposePickupDetails: async (requestId, details) => {
         const response = await api.post(`/requests/${requestId}/pickup`, details);
-        const updateRequest = (req) => 
+        const updateRequest = (req) =>
             req._id === requestId ? { ...req, pickupDetails: response.data.data.pickupDetails } : req;
-        
+
         set({
             receivedRequests: get().receivedRequests.map(updateRequest),
             myRequests: get().myRequests.map(updateRequest)
@@ -156,9 +157,9 @@ const useRequestStore = create((set, get) => ({
     confirmPickupDetails: async (requestId) => {
         const response = await api.post(`/requests/${requestId}/pickup/confirm`);
         const updateRequest = (req) =>
-            req._id === requestId ? { 
-                ...req, 
-                pickupDetails: { ...req.pickupDetails, status: 'CONFIRMED' } 
+            req._id === requestId ? {
+                ...req,
+                pickupDetails: { ...req.pickupDetails, status: 'CONFIRMED' }
             } : req;
 
         set({

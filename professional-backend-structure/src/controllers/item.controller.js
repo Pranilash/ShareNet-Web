@@ -5,19 +5,30 @@ import { Item } from '../models/item.model.js';
 import { Request } from '../models/request.model.js';
 import { uploadOnCloudinary } from '../utils/cloudinary.js';
 
+import { listingFields, retainedPhotos } from '../utils/listing.js';
+import { Transaction } from '../models/transaction.model.js';
+async function checkReservation(item) {
+    if (item.instantClaim && item.claimedBy.some(c => c.status === 'PENDING_PICKUP')) {
+        throw new ApiError(409, 'Finish the pending pickups first');
+    }
+    if (await Transaction.exists({ item: item._id, status: { $in: ['ACCEPTED', 'AGREEMENT_PROPOSED', 'ACTIVE', 'RETURN_PENDING', 'DISPUTED'] } })) {
+        throw new ApiError(409, 'This item has an open transaction');
+    }
+}
 const createItem = asyncHandler(async (req, res) => {
-    const { title, description, category, mode, price, duration, condition, tags } = req.body;
+    const { title, description, category, mode, condition } = req.body;
 
     if (!title || !category || !mode) {
         throw new ApiError(400, "Title, category, and mode are required");
     }
 
+    const options = listingFields(req.body);
     let photos = [];
     if (req.files && req.files.length > 0) {
         for (const file of req.files) {
             const uploaded = await uploadOnCloudinary(file.path);
             if (uploaded) {
-                photos.push(uploaded.url);
+                photos.push(uploaded.secure_url || uploaded.url);
             }
         }
     }
@@ -26,11 +37,8 @@ const createItem = asyncHandler(async (req, res) => {
         title,
         description,
         category,
-        mode,
-        price: price || 0,
-        duration,
         condition,
-        tags: tags ? (Array.isArray(tags) ? tags : tags.split(',').map(t => t.trim())) : [],
+        ...options,
         photos,
         owner: req.user._id,
         collegeDomain: req.user.collegeDomain
@@ -43,8 +51,6 @@ const createItem = asyncHandler(async (req, res) => {
 
 const updateItem = asyncHandler(async (req, res) => {
     const { itemId } = req.params;
-    const { title, description, category, mode, price, duration, condition, tags } = req.body;
-
     const item = await Item.findById(itemId);
 
     if (!item) {
@@ -55,35 +61,19 @@ const updateItem = asyncHandler(async (req, res) => {
         throw new ApiError(403, "You are not authorized to update this item");
     }
 
-    let photos = item.photos;
-    if (req.files && req.files.length > 0) {
-        photos = [];
-        for (const file of req.files) {
-            const uploaded = await uploadOnCloudinary(file.path);
-            if (uploaded) {
-                photos.push(uploaded.url);
-            }
-        }
+    if (req.body.mode && req.body.mode !== item.mode) await checkReservation(item);
+    const options = listingFields(req.body, item);
+    const photos = retainedPhotos(req.body.retainedPhotos, item.photos, req.files?.length ?? 0);
+    for (const file of req.files ?? []) {
+        const upload = await uploadOnCloudinary(file.path);
+        photos.push(upload.secure_url || upload.url);
     }
-
-    const updatedItem = await Item.findByIdAndUpdate(
-        itemId,
-        {
-            $set: {
-                title: title || item.title,
-                description: description || item.description,
-                category: category || item.category,
-                mode: mode || item.mode,
-                price: price !== undefined ? price : item.price,
-                duration: duration || item.duration,
-                condition: condition || item.condition,
-                tags: tags ? (Array.isArray(tags) ? tags : tags.split(',').map(t => t.trim())) : item.tags,
-                photos
-            }
-        },
-        { new: true }
-    );
-
+    item.set(options);
+    for (const key of ['title', 'description', 'category', 'condition']) {
+        if (req.body[key] !== undefined) item.set(key, req.body[key]);
+    }
+    item.photos = photos;
+    const updatedItem = await item.save();
     return res.status(200).json(
         new ApiResponse(200, updatedItem, "ITEM UPDATED SUCCESSFULLY")
     );
@@ -102,7 +92,9 @@ const deleteItem = asyncHandler(async (req, res) => {
         throw new ApiError(403, "You are not authorized to delete this item");
     }
 
-    await Item.findByIdAndDelete(itemId);
+    await checkReservation(item);
+    const removed = await Item.findOneAndDelete({ _id: itemId, __v: item.__v });
+    if (!removed) throw new ApiError(409, 'Refresh before deleting this item');
 
     return res.status(200).json(
         new ApiResponse(200, null, "ITEM DELETED SUCCESSFULLY")
@@ -122,6 +114,12 @@ const markUnavailable = asyncHandler(async (req, res) => {
         throw new ApiError(403, "You are not authorized to update this item");
     }
 
+    if (!item.isAvailable) {
+        await checkReservation(item);
+        if (item.instantClaim && item.claimedBy.filter(c => c.status !== 'CANCELLED').length >= item.maxClaimers) {
+            throw new ApiError(409, 'There are no free pickup slots');
+        }
+    }
     item.isAvailable = !item.isAvailable;
     await item.save();
 
@@ -155,14 +153,14 @@ const getMyItems = asyncHandler(async (req, res) => {
 });
 
 const getAllItems = asyncHandler(async (req, res) => {
-    const { 
-        page = 1, 
-        limit = 10, 
-        category, 
-        mode, 
-        priceMin, 
-        priceMax, 
-        search 
+    const {
+        page = 1,
+        limit = 10,
+        category,
+        mode,
+        priceMin,
+        priceMax,
+        search
     } = req.query;
 
     const skip = (parseInt(page) - 1) * parseInt(limit);
@@ -192,13 +190,10 @@ const getAllItems = asyncHandler(async (req, res) => {
     }
 
     if (search) {
-        filter.$or = [
-            { title: { $regex: search, $options: 'i' } },
-            { description: { $regex: search, $options: 'i' } },
-            { tags: { $in: [new RegExp(search, 'i')] } }
-        ];
+        const literal = String(search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const match = new RegExp(literal, 'i');
+        filter.$or = [{ title: match }, { description: match }, { tags: match }];
     }
-
     const items = await Item.find(filter)
         .populate('owner', 'fullName username avatar trustScore')
         .sort({ createdAt: -1 })
@@ -230,8 +225,11 @@ const getItemById = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Item not found");
     }
 
+    const claims = item.claimedBy.filter(c => c.status !== 'CANCELLED');
+    const position = req.user ? claims.findIndex(c => String(c.user) === String(req.user._id)) : -1;
+    const myClaim = position < 0 ? null : { status: claims[position].status, queuePosition: position + 1 };
     return res.status(200).json(
-        new ApiResponse(200, item, "ITEM FETCHED SUCCESSFULLY")
+        new ApiResponse(200, { ...item.toJSON(), myClaim }, "ITEM FETCHED SUCCESSFULLY")
     );
 });
 

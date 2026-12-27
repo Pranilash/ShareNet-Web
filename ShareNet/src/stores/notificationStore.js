@@ -30,8 +30,9 @@ const useNotificationStore = create((set, get) => ({
 
     markAsRead: async (id) => {
         await api.patch(`/notifications/${id}/read`);
+        if (!get().notifications.some(n => n._id === id && !n.isRead)) return;
         set({
-            notifications: get().notifications.map(n => 
+            notifications: get().notifications.map(n =>
                 n._id === id ? { ...n, isRead: true } : n
             ),
             unreadCount: Math.max(0, get().unreadCount - 1)
@@ -47,6 +48,7 @@ const useNotificationStore = create((set, get) => ({
     },
 
     addNotification: (notification) => {
+        if (get().notifications.some(n => n._id === notification._id)) return;
         set({
             notifications: [notification, ...get().notifications],
             unreadCount: get().unreadCount + 1
@@ -55,11 +57,13 @@ const useNotificationStore = create((set, get) => ({
 
     setupSocketListeners: () => {
         const socket = getSocket();
-        if (socket) {
-            socket.on('notification', (notification) => {
-                get().addNotification(notification);
-            });
-        }
+        if (!socket) return;
+        const receive = notification => get().addNotification(notification);
+        socket.on('notification', receive);
+        return () => {
+            socket.off('notification', receive);
+            set({ notifications: [], unreadCount: 0 });
+        };
     }
 }));
 

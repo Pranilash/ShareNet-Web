@@ -10,11 +10,11 @@ const useAuthStore = create((set, get) => ({
     login: async (credentials) => {
         const response = await api.post('/users/login', credentials);
         const { user, accessToken, refreshToken } = response.data.data;
-        
+
         localStorage.setItem('accessToken', accessToken);
         localStorage.setItem('refreshToken', refreshToken);
         connectSocket(accessToken);
-        
+
         set({ user, isAuthenticated: true, isLoading: false });
         return response.data;
     },
@@ -32,11 +32,11 @@ const useAuthStore = create((set, get) => ({
         } catch (error) {
             console.error('Logout error:', error);
         }
-        
+
         localStorage.removeItem('accessToken');
         localStorage.removeItem('refreshToken');
         disconnectSocket();
-        
+
         set({ user: null, isAuthenticated: false });
     },
 
@@ -46,14 +46,19 @@ const useAuthStore = create((set, get) => ({
             set({ isLoading: false });
             return;
         }
-        
+
         try {
             const response = await api.get('/users/current-user');
-            connectSocket(token);
+            const active = localStorage.getItem('accessToken');
+            if (!active || get().isAuthenticated) return;
+            connectSocket(active);
             set({ user: response.data.data, isAuthenticated: true, isLoading: false });
         } catch (error) {
-            localStorage.removeItem('accessToken');
-            localStorage.removeItem('refreshToken');
+            if (get().isAuthenticated) return;
+            if (error.response?.status === 401 && localStorage.getItem('accessToken') === token) {
+                localStorage.removeItem('accessToken');
+                localStorage.removeItem('refreshToken');
+            }
             set({ user: null, isAuthenticated: false, isLoading: false });
         }
     },

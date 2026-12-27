@@ -47,6 +47,12 @@ app.use('/api/v1/offer-chats', offerChatRoutes)
 
 // Error handling middleware
 app.use((err, req, res, next) => {
+    if (err.name === 'VersionError') {
+        return res.status(409).json({ success: false, message: 'This record just changed. Refresh and try again.' });
+    }
+    if (['ValidationError', 'CastError'].includes(err.name)) {
+        return res.status(400).json({ success: false, message: 'Check the values and try again.' });
+    }
     console.error(err);
     res.status(err.statusCode || 500).json({
         success: false,

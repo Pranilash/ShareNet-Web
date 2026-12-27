@@ -38,14 +38,14 @@ function App() {
 
     useEffect(() => {
         checkAuth();
-    }, []);
+    }, [checkAuth]);
 
     useEffect(() => {
         if (isAuthenticated) {
             fetchUnreadCount();
-            setupSocketListeners();
+            return setupSocketListeners();
         }
-    }, [isAuthenticated]);
+    }, [isAuthenticated, fetchUnreadCount, setupSocketListeners]);
 
     return (
         <BrowserRouter>

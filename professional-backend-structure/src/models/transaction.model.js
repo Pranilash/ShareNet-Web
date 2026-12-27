@@ -62,7 +62,7 @@ const transactionSchema = new Schema(
         }
     },
     {
-        timestamps: true
+        timestamps: true, optimisticConcurrency: true
     }
 )
 

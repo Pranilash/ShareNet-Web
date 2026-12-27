@@ -2,19 +2,19 @@ import { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { Card, Button, Badge, Avatar, TrustScore, Modal, Loader, Input } from '../components/ui';
-import { 
-    ChevronLeft, ChevronRight, MessageSquare, MapPin, Calendar, 
-    Clock, DollarSign, Package, Shield 
+import {
+    ChevronLeft, ChevronRight, MessageSquare, MapPin, Calendar,
+    Clock, DollarSign, Package, Shield
 } from 'lucide-react';
 import useItemStore from '../stores/itemStore';
 import useRequestStore from '../stores/requestStore';
 import useAuthStore from '../stores/authStore';
-import { 
-    InstantClaimButton, 
-    CounterOfferModal, 
-    PickupDetailsModal, 
+import {
+    InstantClaimButton,
+    CounterOfferModal,
+    PickupDetailsModal,
     NegotiationHistory,
-    ClaimQueue 
+    ClaimQueue
 } from '../components/items';
 
 const modeColors = {
@@ -35,9 +35,9 @@ export default function ItemDetail() {
     const { id } = useParams();
     const navigate = useNavigate();
     const { currentItem, isLoading, fetchItem } = useItemStore();
-    const { 
-        createRequest, 
-        instantClaim, 
+    const {
+        createRequest,
+        instantClaim,
         getClaimQueue,
         createCounterOffer,
         respondToCounterOffer,
@@ -45,7 +45,7 @@ export default function ItemDetail() {
         confirmPickupDetails
     } = useRequestStore();
     const { user, isAuthenticated } = useAuthStore();
-    
+
     const [currentPhoto, setCurrentPhoto] = useState(0);
     const [showRequestModal, setShowRequestModal] = useState(false);
     const [showCounterOfferModal, setShowCounterOfferModal] = useState(false);
@@ -57,33 +57,35 @@ export default function ItemDetail() {
     const [isRequesting, setIsRequesting] = useState(false);
     const [isClaiming, setIsClaiming] = useState(false);
     const [claimQueue, setClaimQueue] = useState([]);
-    const [userClaim, setUserClaim] = useState(null);
+    const userClaim = currentItem?.myClaim;
     const [selectedRequest, setSelectedRequest] = useState(null);
 
+    const [loadError, setLoadError] = useState(null);
+    const [attempt, setAttempt] = useState(0);
     useEffect(() => {
-        fetchItem(id);
-    }, [id]);
+        let active = true;
+        setLoadError(null);
+        fetchItem(id).catch(error => {
+            if (active) setLoadError(error.response?.data?.message || 'Could not load this item.');
+        });
+        return () => { active = false; };
+    }, [id, fetchItem, attempt, user?._id]);
 
     useEffect(() => {
-        if (currentItem?.mode === 'GIVE' && currentItem?.instantClaim) {
-            loadClaimQueue();
+        let active = true;
+        setClaimQueue([]);
+        if (user && currentItem?._id === id && currentItem.instantClaim && currentItem.owner?._id === user._id) {
+            getClaimQueue(id).then(queue => {
+                if (active) setClaimQueue(queue);
+            }).catch(() => {
+                if (active) toast.error('Could not load the pickup queue');
+            });
         }
-    }, [currentItem]);
-
-    const loadClaimQueue = async () => {
-        try {
-            const queue = await getClaimQueue(id);
-            setClaimQueue(queue || []);
-            const myClaim = queue?.find(c => c.requester?._id === user?._id);
-            setUserClaim(myClaim || null);
-        } catch (error) {
-            console.error('Failed to load claim queue:', error);
-        }
-    };
-
+        return () => { active = false; };
+    }, [currentItem, id, user, getClaimQueue]);
     const handleRequest = async () => {
         if (!isAuthenticated) {
-            navigate('/login');
+            navigate('/login', { state: { from: { pathname: '/items/' + id } } });
             return;
         }
 
@@ -99,7 +101,7 @@ export default function ItemDetail() {
             }
 
             if (currentItem.mode === 'RENT') {
-                if (rentalDays) requestData.rentalDays = parseInt(rentalDays);
+                if (rentalDays) requestData.rentalDays = Number(rentalDays);
                 if (rentalStartDate) requestData.rentalStartDate = rentalStartDate;
             }
 
@@ -117,7 +119,7 @@ export default function ItemDetail() {
 
     const handleInstantClaim = async () => {
         if (!isAuthenticated) {
-            navigate('/login');
+            navigate('/login', { state: { from: { pathname: '/items/' + id } } });
             return;
         }
 
@@ -125,7 +127,7 @@ export default function ItemDetail() {
         try {
             await instantClaim(id);
             toast.success('Item claimed successfully!');
-            await Promise.all([loadClaimQueue(), fetchItem(id)]);
+            setAttempt(n => n + 1);
         } catch (error) {
             toast.error(error.response?.data?.message || 'Failed to claim item');
         } finally {
@@ -180,16 +182,19 @@ export default function ItemDetail() {
         }
     };
 
-    const handleConfirmClaimPickup = async (claimId, status = 'CONFIRMED') => {
+    const handleConfirmClaimPickup = async (claimId, status) => {
+        if (isClaiming) return;
+        setIsClaiming(true);
         try {
             await useRequestStore.getState().updateClaimStatus(claimId, status);
-            toast.success(status === 'COMPLETED' ? 'Pickup completed!' : 'Pickup confirmed!');
-            await loadClaimQueue();
+            toast.success(status === 'COMPLETED' ? 'Pickup recorded' : 'Claim cancelled');
+            setAttempt(n => n + 1);
         } catch (error) {
-            toast.error('Failed to update claim status');
+            toast.error(error.response?.data?.message || 'Could not update the claim');
+        } finally {
+            setIsClaiming(false);
         }
     };
-
     const resetRequestForm = () => {
         setRequestMessage('');
         setProposedPrice('');
@@ -197,7 +202,15 @@ export default function ItemDetail() {
         setRentalStartDate('');
     };
 
-    if (isLoading || !currentItem) {
+    if (loadError) {
+        return (
+            <div className="py-12 text-center space-y-4" role="alert">
+                <p>{loadError}</p>
+                <button className="text-blue-700 underline" onClick={() => setAttempt(n => n + 1)}>Try again</button>
+            </div>
+        );
+    }
+    if (isLoading || currentItem?._id !== id) {
         return (
             <div className="flex justify-center py-12">
                 <Loader size="lg" />
@@ -315,18 +328,18 @@ export default function ItemDetail() {
                     )}
 
                     {/* 3. Primary Action Card */}
-                    {!isOwner && currentItem.isAvailable && (
+                    {!isOwner && (currentItem.isAvailable || userClaim) && (
                         <>
                             {isFreeInstantClaim ? (
-                                <InstantClaimButton 
+                                <InstantClaimButton
                                     item={currentItem}
                                     onClaim={handleInstantClaim}
                                     isLoading={isClaiming}
                                     userClaim={userClaim}
                                 />
                             ) : (
-                                <Button 
-                                    size="lg" 
+                                <Button
+                                    size="lg"
                                     className="w-full"
                                     onClick={() => setShowRequestModal(true)}
                                 >
@@ -341,7 +354,7 @@ export default function ItemDetail() {
                     {isOwner && (
                         <div className="space-y-4">
                             <div className="flex gap-4">
-                                <Button 
+                                <Button
                                     variant="outline"
                                     onClick={() => navigate(`/my-items/${id}/edit`)}
                                     className="flex-1"
@@ -349,20 +362,23 @@ export default function ItemDetail() {
                                     Edit Item
                                 </Button>
                             </div>
-                            
+
                             {isFreeInstantClaim && (
-                                <ClaimQueue 
+                                <ClaimQueue
                                     item={currentItem}
                                     claims={claimQueue}
                                     onConfirmPickup={handleConfirmClaimPickup}
-                                    onContact={(claim) => navigate(`/messages/${claim.requester?._id}`)}
+                                    isLoading={isClaiming}
+                                    onCancelClaim={claimId => {
+                                        if (window.confirm('Cancel this claim and free its slot?')) handleConfirmClaimPickup(claimId, 'CANCELLED');
+                                    }}
                                 />
                             )}
                         </div>
                     )}
 
                     {/* Rental Details */}
-                    {currentItem.mode === 'RENT' && (currentItem.minRentalDays || currentItem.maxRentalDays || currentItem.depositRequired) && (
+                    {currentItem.mode === 'RENT' && (currentItem.rentalTerms?.minDays || currentItem.rentalTerms?.maxDays || currentItem.rentalTerms?.depositRequired) && (
                         <Card>
                             <Card.Body className="space-y-2">
                                 <h3 className="font-semibold flex items-center gap-2">
@@ -370,20 +386,20 @@ export default function ItemDetail() {
                                     Rental Terms
                                 </h3>
                                 <div className="grid grid-cols-2 gap-2 text-sm">
-                                    {currentItem.minRentalDays && (
+                                    {currentItem.rentalTerms?.minDays && (
                                         <div>
-                                            <span className="text-gray-500">Min:</span> {currentItem.minRentalDays} days
+                                            <span className="text-gray-500">Min:</span> {currentItem.rentalTerms?.minDays} days
                                         </div>
                                     )}
-                                    {currentItem.maxRentalDays && (
+                                    {currentItem.rentalTerms?.maxDays && (
                                         <div>
-                                            <span className="text-gray-500">Max:</span> {currentItem.maxRentalDays} days
+                                            <span className="text-gray-500">Max:</span> {currentItem.rentalTerms?.maxDays} days
                                         </div>
                                     )}
-                                    {currentItem.depositRequired && currentItem.depositAmount && (
+                                    {currentItem.rentalTerms?.depositRequired && currentItem.rentalTerms?.depositAmount && (
                                         <div className="col-span-2 flex items-center gap-1">
                                             <Shield size={14} className="text-gray-500" />
-                                            <span className="text-gray-500">Deposit:</span> ${currentItem.depositAmount}
+                                            <span className="text-gray-500">Deposit:</span> ${currentItem.rentalTerms?.depositAmount}
                                         </div>
                                     )}
                                 </div>
@@ -400,7 +416,7 @@ export default function ItemDetail() {
                     </Card>
 
                     {/* 6. Pickup Location + Schedule */}
-                    {currentItem.pickupLocation && (
+                    {(currentItem.pickupLocation || currentItem.availabilitySchedule && currentItem.availabilitySchedule !== 'ANYTIME') && (
                         <Card>
                             <Card.Body>
                                 <h3 className="font-semibold mb-2 flex items-center gap-2">
@@ -411,7 +427,7 @@ export default function ItemDetail() {
                                 {currentItem.availabilitySchedule && (
                                     <div className="mt-2 flex items-center gap-2 text-sm text-gray-500">
                                         <Clock size={14} />
-                                        {currentItem.availabilitySchedule}
+                                        {currentItem.availabilitySchedule.replaceAll('_', ' ').toLowerCase()}
                                     </div>
                                 )}
                             </Card.Body>
@@ -443,7 +459,7 @@ export default function ItemDetail() {
                     <p className="text-gray-600">
                         Send a request to {currentItem.owner?.fullName} for "{currentItem.title}"
                     </p>
-                    
+
                     {currentItem.mode !== 'GIVE' && (
                         <Input
                             label="Your Offer Price ($)"
@@ -469,11 +485,11 @@ export default function ItemDetail() {
                                 <Input
                                     label="Duration (days)"
                                     type="number"
-                                    min={currentItem.minRentalDays || 1}
-                                    max={currentItem.maxRentalDays || 365}
+                                    min={currentItem.rentalTerms?.minDays || 1}
+                                    max={currentItem.rentalTerms?.maxDays || 365}
                                     value={rentalDays}
                                     onChange={(e) => setRentalDays(e.target.value)}
-                                    placeholder={`${currentItem.minRentalDays || 1}-${currentItem.maxRentalDays || 365} days`}
+                                    placeholder={`${currentItem.rentalTerms?.minDays || 1}-${currentItem.rentalTerms?.maxDays || 365} days`}
                                 />
                             </div>
                             {proposedPrice && rentalDays && (
@@ -481,9 +497,9 @@ export default function ItemDetail() {
                                     <div className="flex items-center gap-2">
                                         <DollarSign size={16} className="text-blue-600" />
                                         <span>
-                                            Total: <strong>${(parseFloat(proposedPrice) * parseInt(rentalDays)).toFixed(2)}</strong>
-                                            {currentItem.depositRequired && currentItem.depositAmount && (
-                                                <span className="text-gray-500"> + ${currentItem.depositAmount} deposit</span>
+                                            Total: <strong>${(parseFloat(proposedPrice) * Number(rentalDays)).toFixed(2)}</strong>
+                                            {currentItem.rentalTerms?.depositRequired && currentItem.rentalTerms?.depositAmount && (
+                                                <span className="text-gray-500"> + ${currentItem.rentalTerms?.depositAmount} deposit</span>
                                             )}
                                         </span>
                                     </div>
@@ -506,15 +522,15 @@ export default function ItemDetail() {
                     </div>
 
                     <div className="flex gap-4">
-                        <Button 
-                            onClick={handleRequest} 
+                        <Button
+                            onClick={handleRequest}
                             loading={isRequesting}
                             className="flex-1"
                         >
                             Send Request
                         </Button>
-                        <Button 
-                            variant="secondary" 
+                        <Button
+                            variant="secondary"
                             onClick={() => setShowRequestModal(false)}
                         >
                             Cancel

@@ -6,6 +6,7 @@ import { Item } from '../models/item.model.js';
 import { Transaction } from '../models/transaction.model.js';
 import { createNotificationHelper } from './notification.controller.js';
 
+import { checkDays, dayString } from '../utils/listing.js';
 const createRequest = asyncHandler(async (req, res) => {
     const { item: itemId, itemId: altItemId, message, description, proposedDuration, proposedPrice } = req.body;
     const finalItemId = itemId || altItemId;
@@ -14,7 +15,8 @@ const createRequest = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Item ID is required");
     }
 
-    const item = await Item.findById(finalItemId);
+    const item = await Item.findOne({ _id: finalItemId, collegeDomain: req.user.collegeDomain });
+    if (item?.instantClaim) throw new ApiError(400, 'Use instant claim for this giveaway');
 
     if (!item) {
         throw new ApiError(404, "Item not found");
@@ -38,13 +40,18 @@ const createRequest = asyncHandler(async (req, res) => {
         throw new ApiError(400, "You already have a pending request for this item");
     }
 
+    const days = proposedDuration?.days ?? proposedDuration ?? req.body.rentalDays;
+    if (proposedPrice != null && (!Number.isFinite(Number(proposedPrice)) || Number(proposedPrice) < 0)) {
+        throw new ApiError(400, 'Check the offer amount');
+    }
     const request = await Request.create({
         item: finalItemId,
         requester: req.user._id,
         owner: item.owner,
         description: description || message,
-        proposedDuration,
-        proposedPrice
+        proposedDuration: item.mode === 'RENT' && days != null ? checkDays(days, item.rentalTerms) : undefined,
+        rentalStartDate: item.mode === 'RENT' && req.body.rentalStartDate ? dayString(req.body.rentalStartDate) : undefined,
+        proposedPrice: item.mode === 'GIVE' ? 0 : proposedPrice
     });
 
     await createNotificationHelper(
@@ -136,12 +143,31 @@ const getReceivedRequests = asyncHandler(async (req, res) => {
     );
 });
 
+async function reserve(request, terms) {
+    const item = await Item.findOneAndUpdate(
+        { _id: request.item._id, owner: request.owner, isAvailable: true, instantClaim: { $ne: true } },
+        { $set: { isAvailable: false }, $inc: { __v: 1 } },
+        { new: true }
+    );
+    if (!item) throw new ApiError(409, 'This listing is no longer available');
+    let transaction;
+    try {
+        transaction = await Transaction.create(terms);
+        await request.save();
+        return transaction;
+    } catch (error) {
+        if (transaction) await Transaction.deleteOne({ _id: transaction._id, status: 'ACCEPTED' });
+        await Item.updateOne({ _id: item._id, __v: item.__v },
+            { $set: { isAvailable: true }, $inc: { __v: 1 } });
+        throw error;
+    }
+}
 const acceptRequest = asyncHandler(async (req, res) => {
     const { requestId } = req.params;
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -160,25 +186,21 @@ const acceptRequest = asyncHandler(async (req, res) => {
     }
 
     request.status = 'ACCEPTED';
-    await request.save();
-
     const transactionData = {
         item: request.item._id,
         owner: request.owner,
         requester: request.requester,
         request: request._id,
         mode: request.item.mode,
-        agreedPrice: Number(request.proposedPrice) || Number(request.item.price) || 0
+        agreedPrice: Number(request.proposedPrice ?? request.item.price ?? 0)
     };
-    
+
     // Only add agreedDuration if it's a valid number
     if (request.proposedDuration && !isNaN(Number(request.proposedDuration))) {
         transactionData.agreedDuration = Number(request.proposedDuration);
     }
-    
-    const transaction = await Transaction.create(transactionData);
 
-    await Item.findByIdAndUpdate(request.item._id, { isAvailable: false });
+    const transaction = await reserve(request, transactionData);
 
     await createNotificationHelper(
         request.requester,
@@ -199,7 +221,7 @@ const rejectRequest = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -239,7 +261,7 @@ const cancelRequest = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId);
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -297,7 +319,7 @@ const getActiveRequests = asyncHandler(async (req, res) => {
 const instantClaim = asyncHandler(async (req, res) => {
     const { itemId } = req.params;
 
-    const item = await Item.findById(itemId);
+    const item = await Item.findOne({ _id: itemId, collegeDomain: req.user.collegeDomain });
 
     if (!item) {
         throw new ApiError(404, "Item not found");
@@ -327,7 +349,7 @@ const instantClaim = asyncHandler(async (req, res) => {
         throw new ApiError(400, "You have already claimed this item");
     }
 
-    const activeClaims = item.claimedBy.filter(claim => claim.status === 'PENDING_PICKUP').length;
+    const activeClaims = item.claimedBy.filter(c => c.status !== 'CANCELLED').length;
     if (activeClaims >= item.maxClaimers) {
         throw new ApiError(400, "Maximum claimers reached for this item");
     }
@@ -338,21 +360,27 @@ const instantClaim = asyncHandler(async (req, res) => {
         status: 'PENDING_PICKUP'
     });
 
-    if (item.claimedBy.filter(c => c.status === 'PENDING_PICKUP').length >= item.maxClaimers) {
+    if (activeClaims + 1 >= item.maxClaimers) {
         item.isAvailable = false;
     }
 
     await item.save();
 
-    const request = await Request.create({
-        item: itemId,
-        requester: req.user._id,
-        owner: item.owner,
-        description: 'Instant claim for free item',
-        requestType: 'INSTANT_CLAIM',
-        status: 'ACCEPTED',
-        priority: activeClaims + 1
-    });
+    const added = item.claimedBy.at(-1);
+    let request;
+    try {
+        request = await Request.create({
+            item: itemId, requester: req.user._id, owner: item.owner,
+            description: 'Giveaway pickup', requestType: 'INSTANT_CLAIM',
+            status: 'ACCEPTED', priority: activeClaims + 1
+        });
+    } catch (error) {
+        await Item.updateOne(
+            { _id: item._id, claimedBy: { $elemMatch: { _id: added._id, status: 'PENDING_PICKUP' } } },
+            { $pull: { claimedBy: { _id: added._id } }, $set: { isAvailable: true }, $inc: { __v: 1 } }
+        );
+        throw error;
+    }
 
     await createNotificationHelper(
         item.owner,
@@ -395,7 +423,7 @@ const confirmPickup = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -416,7 +444,7 @@ const confirmPickup = asyncHandler(async (req, res) => {
     if (request.item && request.requestType === 'INSTANT_CLAIM') {
         const item = await Item.findById(request.item._id);
         const claimIndex = item.claimedBy.findIndex(
-            c => c.user.toString() === request.requester.toString()
+            c => c.status === 'PENDING_PICKUP' && c.user.toString() === request.requester.toString()
         );
         if (claimIndex !== -1) {
             item.claimedBy[claimIndex].status = 'COMPLETED';
@@ -444,7 +472,7 @@ const createCounterOffer = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -499,7 +527,7 @@ const respondToCounterOffer = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -523,19 +551,19 @@ const respondToCounterOffer = asyncHandler(async (req, res) => {
         request.counterOffer.status = 'ACCEPTED';
         request.status = 'ACCEPTED';
         request.proposedPrice = request.counterOffer.price;
-        request.proposedDuration = request.counterOffer.duration;
+        request.proposedDuration = request.counterOffer.duration?.days ?? request.counterOffer.duration;
 
-        const transaction = await Transaction.create({
+        const transaction = await reserve(request, {
             item: request.item._id,
             owner: request.owner,
             requester: request.requester,
             request: request._id,
             mode: request.item.mode,
-            agreedPrice: request.counterOffer.price || request.item.price,
+            agreedPrice: request.counterOffer.price ?? request.item.price,
             agreedDuration: typeof request.counterOffer.duration === 'object' && request.counterOffer.duration !== null ? (request.counterOffer.duration.days || 1) : (Number(request.counterOffer.duration) || 1)
         });
 
-        await Item.findByIdAndUpdate(request.item._id, { isAvailable: false });
+
 
         await createNotificationHelper(
             request.owner,
@@ -547,6 +575,7 @@ const respondToCounterOffer = asyncHandler(async (req, res) => {
     } else {
         request.counterOffer.status = 'REJECTED';
         request.status = 'PENDING';
+        await request.save();
 
         await createNotificationHelper(
             request.owner,
@@ -556,8 +585,6 @@ const respondToCounterOffer = asyncHandler(async (req, res) => {
             'Request'
         );
     }
-
-    await request.save();
 
     return res.status(200).json(
         new ApiResponse(200, request, accept ? "COUNTER OFFER ACCEPTED" : "COUNTER OFFER REJECTED")
@@ -613,7 +640,7 @@ const proposePickupDetails = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -654,7 +681,7 @@ const confirmPickupDetails = asyncHandler(async (req, res) => {
 
     const request = await Request.findById(requestId).populate('item');
 
-    if (!request) {
+    if (!request || !request.item) {
         throw new ApiError(404, "Request not found");
     }
 
@@ -690,7 +717,7 @@ const updateClaimStatus = asyncHandler(async (req, res) => {
     const { claimId } = req.params;
     const { status } = req.body;
 
-    if (!['PENDING_PICKUP', 'COMPLETED', 'CANCELLED'].includes(status)) {
+    if (!['COMPLETED', 'CANCELLED'].includes(status)) {
         throw new ApiError(400, "Invalid claim status");
     }
 
@@ -708,18 +735,21 @@ const updateClaimStatus = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Claim not found");
     }
 
+    if (claim.status !== 'PENDING_PICKUP') throw new ApiError(409, 'Pickup already processed');
     claim.status = status;
-    if (status === 'COMPLETED') {
-        item.isAvailable = false;
-    }
+    const occupied = item.claimedBy.filter(c => c.status !== 'CANCELLED').length;
+    if (status === 'CANCELLED' && occupied + 1 === item.maxClaimers) item.isAvailable = true;
+    if (occupied >= item.maxClaimers) item.isAvailable = false;
     await item.save();
+    const related = await Request.findOneAndUpdate({
+        requester: claim.user, item: item._id, requestType: 'INSTANT_CLAIM', status: 'ACCEPTED'
+    }, { $set: { status } });
 
     await createNotificationHelper(
         claim.user,
         'CLAIM_STATUS_UPDATED',
         `Your claim for "${item.title}" status changed to ${status}`,
-        item._id,
-        'Item'
+        related?._id, 'Request'
     );
 
     return res.status(200).json(

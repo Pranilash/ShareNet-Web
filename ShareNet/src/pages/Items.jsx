@@ -7,12 +7,13 @@ import useItemStore from '../stores/itemStore';
 import useAuthStore from '../stores/authStore';
 
 export default function Items() {
-    const { items, isLoading, filters, setFilters, fetchItems, recommendations, fetchRecommendations } = useItemStore();
+    const { items, browsePage, browsePages, browseError, isLoading, filters, setFilters, fetchItems, recommendations, fetchRecommendations } = useItemStore();
     const { isAuthenticated } = useAuthStore();
 
     useEffect(() => {
-        fetchItems();
-    }, [filters]);
+        const timer = setTimeout(() => fetchItems(), filters.search ? 250 : 0);
+        return () => clearTimeout(timer);
+    }, [filters, fetchItems, isAuthenticated]);
 
     useEffect(() => {
         if (isAuthenticated) {
@@ -35,7 +36,8 @@ export default function Items() {
     };
 
     const recommendedIds = new Set((recommendations || []).map(r => r._id));
-    const hasRecommendations = isAuthenticated && recommendations.length > 0;
+    const hasRecommendations = isAuthenticated && browsePage === 1 && !browseError &&
+        !Object.values(filters).some(value => value !== '') && recommendations.length > 0;
     const filteredItems = hasRecommendations
         ? items.filter(i => !recommendedIds.has(i._id))
         : items;
@@ -54,9 +56,9 @@ export default function Items() {
                 )}
             </div>
 
-            <ItemFilters 
-                filters={filters} 
-                onChange={handleFilterChange} 
+            <ItemFilters
+                filters={filters}
+                onChange={handleFilterChange}
                 onReset={handleReset}
             />
 
@@ -97,11 +99,16 @@ export default function Items() {
                 </div>
             )}
 
-            {isLoading ? (
+            {browseError ? (
+                <div role="alert" className="text-center py-10 space-y-4">
+                    <p>{browseError}</p>
+                    <Button onClick={() => fetchItems(browsePage)}>Try again</Button>
+                </div>
+            ) : isLoading ? (
                 <div className="flex justify-center py-12">
                     <Loader size="lg" />
                 </div>
-            ) : filteredItems.length === 0 ? (
+            ) : filteredItems.length === 0 && !hasRecommendations ? (
                 <div className="text-center py-12">
                     <p className="text-gray-500 text-lg">No items found</p>
                     <p className="text-gray-400 mt-2">Try adjusting your filters</p>
@@ -112,6 +119,13 @@ export default function Items() {
                         <ItemCard key={item._id} item={item} />
                     ))}
                 </div>
+            )}
+            {browsePages > 1 && (
+                <nav aria-label="Listing pages" className="flex justify-center items-center gap-4 my-8">
+                    <Button disabled={isLoading || browsePage === 1} onClick={() => fetchItems(browsePage - 1)}>Previous</Button>
+                    <span aria-live="polite">{browsePage} / {browsePages}</span>
+                    <Button disabled={isLoading || browsePage >= browsePages} onClick={() => fetchItems(browsePage + 1)}>Next</Button>
+                </nav>
             )}
         </div>
     );

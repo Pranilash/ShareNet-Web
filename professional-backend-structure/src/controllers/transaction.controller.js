@@ -6,6 +6,11 @@ import { Item } from '../models/item.model.js';
 import { updateTrustScoreHelper } from './trustScore.controller.js';
 import { createNotificationHelper } from './notification.controller.js';
 
+import { checkDays, dayString, rentalEnd } from '../utils/listing.js';
+const populatePeople = transaction => transaction.populate([
+    { path: 'owner', select: 'fullName username avatar trustScore' },
+    { path: 'requester', select: 'fullName username avatar trustScore' }
+]);
 const VALID_STATUS_TRANSITIONS = {
     'PENDING': ['ACCEPTED', 'REJECTED', 'CANCELLED'],
     'ACCEPTED': ['AGREEMENT_PROPOSED', 'CANCELLED', 'DISPUTED'],
@@ -22,16 +27,16 @@ const getTransaction = asyncHandler(async (req, res) => {
     const { transactionId } = req.params;
 
     const transaction = await Transaction.findById(transactionId)
-        .populate('item', 'title description photos mode price')
-        .populate('owner', 'fullName username avatar phone campus hostelBlock')
-        .populate('requester', 'fullName username avatar phone campus hostelBlock')
+        .populate('item', 'title description photos mode price rentalTerms')
+        .populate('owner', 'fullName username avatar phone campus hostelBlock trustScore')
+        .populate('requester', 'fullName username avatar phone campus hostelBlock trustScore')
         .populate('request');
 
     if (!transaction) {
         throw new ApiError(404, "Transaction not found");
     }
 
-    const isParticipant = 
+    const isParticipant =
         transaction.owner._id.toString() === req.user._id.toString() ||
         transaction.requester._id.toString() === req.user._id.toString();
 
@@ -98,7 +103,7 @@ const updateTransactionStatus = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Transaction not found");
     }
 
-    const isParticipant = 
+    const isParticipant =
         transaction.owner.toString() === req.user._id.toString() ||
         transaction.requester.toString() === req.user._id.toString();
 
@@ -137,22 +142,22 @@ const proposeAgreement = asyncHandler(async (req, res) => {
         throw new ApiError(400, "Agreement can only be proposed after request is accepted");
     }
 
-    if (transaction.item.mode === 'GIVE') {
-        transaction.agreedPrice = 0;
-    } else if (agreedPrice !== undefined) {
-        transaction.agreedPrice = Number(agreedPrice) || 0;
-    }
-    if (agreedDuration !== undefined && !isNaN(Number(agreedDuration))) {
-        transaction.agreedDuration = Number(agreedDuration);
-    }
-    if (terms !== undefined) {
-        transaction.terms = terms;
-    }
-    if (startDate) {
-        transaction.startDate = new Date(startDate);
-    }
-    if (endDate) {
-        transaction.endDate = new Date(endDate);
+    if (!transaction.item) throw new ApiError(409, 'Listing no longer available');
+    const mode = transaction.mode ?? transaction.item.mode;
+    const price = mode === 'GIVE' ? 0 : Number(agreedPrice ?? transaction.agreedPrice);
+    if (!Number.isFinite(price) || price < 0) throw new ApiError(400, 'Invalid agreed price');
+    transaction.agreedPrice = price;
+    if (terms !== undefined) transaction.terms = terms;
+    if (mode === 'RENT') {
+        const start = dayString(startDate || new Date().toISOString().slice(0, 10));
+        const legacyEnd = endDate || req.body.returnDate;
+        const duration = agreedDuration ?? transaction.agreedDuration ??
+            (legacyEnd ? (Date.parse(String(legacyEnd).slice(0, 10)) - Date.parse(start)) / 86400000 : null);
+        transaction.agreedDuration = checkDays(duration, transaction.item.rentalTerms);
+        transaction.startDate = new Date(start);
+        transaction.endDate = rentalEnd(start, transaction.agreedDuration);
+    } else {
+        transaction.agreedDuration = undefined;
     }
     transaction.status = 'AGREEMENT_PROPOSED';
     await transaction.save();
@@ -165,6 +170,7 @@ const proposeAgreement = asyncHandler(async (req, res) => {
         'Transaction'
     );
 
+    await populatePeople(transaction);
     return res.status(200).json(
         new ApiResponse(200, transaction, "AGREEMENT PROPOSED SUCCESSFULLY")
     );
@@ -217,6 +223,7 @@ const confirmAgreement = asyncHandler(async (req, res) => {
         );
     }
 
+    await populatePeople(transaction);
     return res.status(200).json(
         new ApiResponse(200, transaction, "AGREEMENT CONFIRMED")
     );
@@ -254,6 +261,7 @@ const markReturnPending = asyncHandler(async (req, res) => {
         'Transaction'
     );
 
+    await populatePeople(transaction);
     return res.status(200).json(
         new ApiResponse(200, transaction, "MARKED AS RETURN PENDING")
     );
@@ -281,19 +289,15 @@ const confirmReturn = asyncHandler(async (req, res) => {
     }
 
     transaction.status = 'COMPLETED';
-    transaction.endDate = new Date();
     transaction.actualReturnDate = new Date();
     await transaction.save();
 
     await Item.findByIdAndUpdate(transaction.item._id, { isAvailable: true });
 
     let trustAction = 'COMPLETED';
-    if (transaction.endDate && transaction.agreedDuration) {
-        const expectedEnd = new Date(transaction.startDate);
-        expectedEnd.setDate(expectedEnd.getDate() + parseInt(transaction.agreedDuration));
-        const actualEnd = new Date();
-        const daysLate = Math.floor((actualEnd - expectedEnd) / (1000 * 60 * 60 * 24));
-
+    if (transaction.endDate || (transaction.startDate && transaction.agreedDuration)) {
+        const due = transaction.endDate ?? rentalEnd(transaction.startDate.toISOString().slice(0, 10), transaction.agreedDuration);
+        const daysLate = Math.floor(+transaction.actualReturnDate / 86400000) - Math.floor(+due / 86400000);
         if (daysLate <= 0) {
             trustAction = 'ON_TIME_RETURN';
         } else if (daysLate <= 3) {
@@ -314,6 +318,7 @@ const confirmReturn = asyncHandler(async (req, res) => {
         'Transaction'
     );
 
+    await populatePeople(transaction);
     return res.status(200).json(
         new ApiResponse(200, transaction, "RETURN CONFIRMED - TRANSACTION COMPLETED")
     );
@@ -329,7 +334,7 @@ const raiseDispute = asyncHandler(async (req, res) => {
         throw new ApiError(404, "Transaction not found");
     }
 
-    const isParticipant = 
+    const isParticipant =
         transaction.owner.toString() === req.user._id.toString() ||
         transaction.requester.toString() === req.user._id.toString();
 
@@ -347,8 +352,8 @@ const raiseDispute = asyncHandler(async (req, res) => {
     transaction.disputeDate = new Date();
     await transaction.save();
 
-    const otherParty = transaction.owner.toString() === req.user._id.toString() 
-        ? transaction.requester 
+    const otherParty = transaction.owner.toString() === req.user._id.toString()
+        ? transaction.requester
         : transaction.owner;
 
     await createNotificationHelper(
@@ -361,6 +366,7 @@ const raiseDispute = asyncHandler(async (req, res) => {
 
     await updateTrustScoreHelper(otherParty, 'DISPUTE');
 
+    await populatePeople(transaction);
     return res.status(200).json(
         new ApiResponse(200, transaction, "DISPUTE RAISED SUCCESSFULLY")
     );

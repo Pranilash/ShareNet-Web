@@ -5,7 +5,7 @@ import { ApiError } from "../utils/ApiError.js";
 
 export const VerifyJWT = asyncHandler(async (req, _, next) => {
     try {
-        const token = req.cookies?.accessToken || req.header("Authorization")?.replace("Bearer ", "")
+        const token = req.header("Authorization")?.replace(/^Bearer /, "") || req.cookies?.accessToken
         if (!token) {
             throw new ApiError(401, "UNAUTHORIZED")
         }
@@ -19,8 +19,8 @@ export const VerifyJWT = asyncHandler(async (req, _, next) => {
         req.user = user
         next()
     } catch (error) {
-        const statusCode = error instanceof ApiError 
-            ? error.statusCode 
+        const statusCode = error instanceof ApiError
+            ? error.statusCode
             : (error?.name === "JsonWebTokenError" || error?.name === "TokenExpiredError" ? 401 : (error?.statusCode || 500));
         throw new ApiError(
             statusCode,
@@ -31,7 +31,7 @@ export const VerifyJWT = asyncHandler(async (req, _, next) => {
 
 export const optionalVerifyJWT = asyncHandler(async (req, _, next) => {
     try {
-        const token = req.cookies?.accessToken || req.header("Authorization")?.replace("Bearer ", "")
+        const token = req.header("Authorization")?.replace(/^Bearer /, "") || req.cookies?.accessToken
         if (token) {
             const decodedtoken = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET)
             const user = await User.findById(decodedtoken?._id).select(

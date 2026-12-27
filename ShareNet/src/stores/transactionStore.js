@@ -20,14 +20,14 @@ const useTransactionStore = create((set, get) => ({
     },
 
     fetchTransaction: async (id) => {
-        set({ isLoading: true });
+        const ticket = Symbol();
+        set({ ticket, isLoading: true, currentTransaction: null });
         try {
-            const response = await api.get(`/transactions/${id}`);
-            set({ currentTransaction: response.data.data, isLoading: false });
-            return response.data.data;
-        } catch (error) {
-            set({ isLoading: false });
-            throw error;
+            const result = await api.get('/transactions/' + id);
+            if (get().ticket === ticket) set({ currentTransaction: result.data.data });
+            return result.data.data;
+        } finally {
+            if (get().ticket === ticket) set({ isLoading: false });
         }
     },
 

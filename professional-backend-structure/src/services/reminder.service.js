@@ -6,9 +6,6 @@ import { emitNotification } from "../socket.js";
 // Check for upcoming returns and overdue items
 export const checkReminders = async () => {
     const now = new Date();
-    const oneDayFromNow = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-    const threeDaysFromNow = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
-
     try {
         // Find active transactions with agreements
         const activeTransactions = await Transaction.find({
@@ -28,15 +25,11 @@ export const checkReminders = async () => {
             // Only check RENT mode items
             if (transaction.item?.mode !== 'RENT') continue;
 
-            const agreement = await Agreement.findOne({ transaction: transaction._id });
-            if (!agreement || !agreement.returnDate) continue;
-
-            const returnDate = new Date(agreement.returnDate);
-            const timeDiff = returnDate.getTime() - now.getTime();
-            const daysDiff = Math.floor(timeDiff / (1000 * 60 * 60 * 24));
-
-            // 3 days before reminder
-            if (daysDiff <= 3 && daysDiff > 1) {
+            if (!transaction.owner || !transaction.requester) continue;
+            const due = transaction.endDate ?? (await Agreement.findOne({ transaction: transaction._id }))?.returnDate;
+            if (!due) continue;
+            const daysDiff = Math.floor(+new Date(due) / 86400000) - Math.floor(+now / 86400000);
+            if (daysDiff === 3) {
                 await createReminderNotification(
                     transaction.requester._id,
                     'REMINDER',
@@ -102,8 +95,8 @@ export const checkReminders = async () => {
 const createReminderNotification = async (userId, type, title, message, transactionId) => {
     // Check if similar notification was already sent today
     const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    
+    today.setUTCHours(0, 0, 0, 0);
+
     const existingNotification = await Notification.findOne({
         user: userId,
         type,
@@ -133,7 +126,7 @@ const createReminderNotification = async (userId, type, title, message, transact
 export const startReminderScheduler = () => {
     // Run immediately on startup
     checkReminders();
-    
+
     // Then run every hour
     setInterval(checkReminders, 60 * 60 * 1000);
     console.log('Reminder scheduler started');
